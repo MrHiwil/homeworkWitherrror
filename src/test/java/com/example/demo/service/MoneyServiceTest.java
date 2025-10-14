@@ -1,68 +1,78 @@
 package com.example.demo.service;
-
-import com.example.demo.model.SalaryConfig;
+import com.example.demo.client.ExchangeClient;
+import com.example.demo.exceptions.NoFoundException;
 import com.example.demo.model.SalaryDto;
 import com.example.demo.model.User;
-import com.example.demo.repository.SalaryRepository;
 import com.example.demo.repository.UserRepository;
-import org.junit.jupiter.api.AfterAll;
-import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
-import org.springframework.beans.factory.annotation.Autowired;
-import org.springframework.boot.test.context.SpringBootTest;
-import org.springframework.test.context.DynamicPropertyRegistry;
-import org.springframework.test.context.DynamicPropertySource;
-import org.testcontainers.containers.PostgreSQLContainer;
+import org.junit.jupiter.api.extension.ExtendWith;
+import org.mockito.InjectMocks;
+import org.mockito.Mock;
+import org.mockito.junit.jupiter.MockitoExtension;
 
-import static org.assertj.core.api.Assertions.assertThat;
+import java.math.BigDecimal;
+import java.util.Optional;
 
-@SpringBootTest
-class MoneyServiceTest {
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.when;
 
-    static PostgreSQLContainer<?> postgres = new PostgreSQLContainer<>("postgres:15")
-            .withDatabaseName("spiceService")
-            .withUsername("user_name")
-            .withPassword("password");
+@ExtendWith(MockitoExtension.class)
+public class MoneyServiceTest {
 
-    @Autowired
+    @Mock
     private UserRepository userRepository;
 
-    @Autowired
-    private SalaryRepository salaryRepository;
+    @Mock
+    private ExchangeClient exchangeClient;
 
-    @Autowired
+    @InjectMocks
     private MoneyService moneyService;
 
-    @BeforeAll
-    static void startDb() {
-        postgres.start();
-    }
-
-    @AfterAll
-    static void stopDb() {
-        postgres.stop();
-    }
-
-    @DynamicPropertySource
-    static void configure(DynamicPropertyRegistry registry) {
-        registry.add("spring.datasource.url", postgres::getJdbcUrl);
-        registry.add("spring.datasource.username", postgres::getUsername);
-        registry.add("spring.datasource.password", postgres::getPassword);
-    }
+    private User user;
 
     @BeforeEach
-    void initData() {
-        userRepository.deleteAll();
-        salaryRepository.deleteAll();
-        userRepository.save(new User(null, "Jan", "Nowak", "Programmer"));
-        salaryRepository.save(new SalaryConfig(null, "Programmer", 3700));
+    void setUp() {
+        user = new User();
+        user.setId(1L);
+        user.setPosition("Programmer");
     }
 
     @Test
-    void shouldReturnSalaryInEURorPLN() {
-        SalaryDto dto = moneyService.getSalaryForUser(userRepository.findAll().get(0).getId());
+    void getSalaryForUser_withValidProgrammer_returnsSalaryInPLN() {
+        when(userRepository.findById(1L)).thenReturn(Optional.of(user));
+        when(exchangeClient.exchangeCurrency(any(BigDecimal.class), any(String.class), any(String.class)))
+                .thenReturn(BigDecimal.valueOf(15000));
 
-        assertThat(dto.getPosition()).isEqualTo("Programmer");
+        SalaryDto salaryDto = moneyService.getSalaryForUser(1L);
+
+        assertEquals("Programmer", salaryDto.getPosition());
+        assertEquals(15000.0, salaryDto.getSalaryAmount());
+        assertEquals("PLN", salaryDto.getCurrency());
+    }
+
+    @Test
+    void getSalaryForUser_withInvalidUserId_throwsNoFoundException() {
+        when(userRepository.findById(1L)).thenReturn(Optional.empty());
+
+        assertThrows(NoFoundException.class, () -> moneyService.getSalaryForUser(1L));
+    }
+
+    @Test
+    void getSalaryForUser_withNoPosition_throwsNoFoundException() {
+        user.setPosition(null);
+        when(userRepository.findById(1L)).thenReturn(Optional.of(user));
+
+        assertThrows(NoFoundException.class, () -> moneyService.getSalaryForUser(1L));
+    }
+
+    @Test
+    void getSalaryForUser_withUnknownPosition_throwsNoFoundException() {
+        user.setPosition("Unknown");
+        when(userRepository.findById(1L)).thenReturn(Optional.of(user));
+
+        assertThrows(NoFoundException.class, () -> moneyService.getSalaryForUser(1L));
     }
 }
